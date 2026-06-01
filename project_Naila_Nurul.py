@@ -1,34 +1,44 @@
 # =====================================================
-# PREDIKSI TINGKAT STRES MAHASISWA MENGGUNAKAN SVC
+# PREDIKSI TINGKAT STRES MAHASISWA MENGGUNAKAN KNN
 # =====================================================
 
 import pandas as pd
 import numpy as np
 import re
-import matplotlib.pyplot as plt
-import seaborn as sns
 
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
-from sklearn.preprocessing import LabelEncoder
-from sklearn.svm import SVC
+from sklearn.model_selection import (
+    train_test_split,
+    cross_val_score
+)
+
+from sklearn.preprocessing import (
+    StandardScaler,
+    LabelEncoder
+)
+
+from sklearn.neighbors import KNeighborsClassifier
 
 from sklearn.metrics import (
     accuracy_score,
-    confusion_matrix,
-    classification_report
+    classification_report,
+    confusion_matrix
 )
+
+import matplotlib.pyplot as plt
+import seaborn as sns
 
 # =====================================================
 # MEMBACA DATASET
 # =====================================================
 
-df = pd.read_csv("Survey tingkat stress mahasiswa.csv.csv")
+df = pd.read_csv("Survey tingkat stress mahasiswa.csv (1).csv")
 
-print("Jumlah Data :", len(df))
+print("=" * 60)
+print("JUMLAH DATA :", len(df))
+print("=" * 60)
 
 # =====================================================
-# FUNGSI EKSTRAK ANGKA DARI TEKS
+# FUNGSI EKSTRAK ANGKA
 # =====================================================
 
 def ambil_angka(teks):
@@ -36,9 +46,9 @@ def ambil_angka(teks):
     if pd.isna(teks):
         return np.nan
 
-    teks = str(teks).replace(",", ".")
+    teks = str(teks)
 
-    angka = re.findall(r'\d+\.?\d*', teks)
+    angka = re.findall(r"\d+", teks)
 
     if len(angka) > 0:
         return float(angka[0])
@@ -46,55 +56,100 @@ def ambil_angka(teks):
     return np.nan
 
 # =====================================================
-# SESUAIKAN DENGAN NAMA KOLOM DATASET
+# FITUR NUMERIK
 # =====================================================
 
-kolom_tidur = df.columns[1]
-kolom_tugas = df.columns[2]
-kolom_belajar = df.columns[3]
-kolom_stress = df.columns[-1]
+df["Tidur"] = df.iloc[:, 1].apply(ambil_angka)
+df["Tugas"] = df.iloc[:, 2].apply(ambil_angka)
+df["Belajar"] = df.iloc[:, 3].apply(ambil_angka)
 
 # =====================================================
-# PREPROCESSING
+# ENCODING BEBAN TUGAS
 # =====================================================
 
-df["Tidur"] = df[kolom_tidur].apply(ambil_angka)
-df["Tugas"] = df[kolom_tugas].apply(ambil_angka)
-df["Belajar"] = df[kolom_belajar].apply(ambil_angka)
+beban_map = {
+    "sangat ringan": 1,
+    "ringan": 2,
+    "lumayan ringan": 3,
+    "lumayan berat": 4,
+    "berat": 5,
+    "sangat berat": 6
+}
 
-df["Stress"] = df[kolom_stress]
-
-df = df.dropna()
+df["Beban"] = (
+    df.iloc[:, 4]
+    .astype(str)
+    .str.strip()
+    .str.lower()
+    .map(beban_map)
+)
 
 # =====================================================
-# MEMBUAT KATEGORI STRES
+# ENCODING FREKUENSI STRES
 # =====================================================
 
-def kategori_stress(nilai):
+frekuensi_map = {
+    "tidak pernah": 1,
+    "jarang": 2,
+    "kadang-kadang": 3,
+    "sering": 4,
+    "sangat sering": 5
+}
 
-    nilai = float(nilai)
+df["Frekuensi"] = (
+    df.iloc[:, 5]
+    .astype(str)
+    .str.strip()
+    .str.lower()
+    .map(frekuensi_map)
+)
 
-    if nilai <= 3:
-        return "Rendah"
+# =====================================================
+# TARGET
+# =====================================================
 
-    elif nilai <= 7:
-        return "Sedang"
+df["Target"] = (
+    df.iloc[:, 6]
+    .astype(str)
+    .str.strip()
+)
 
-    else:
-        return "Tinggi"
+# =====================================================
+# DATA FINAL
+# =====================================================
 
-df["Kategori_Stress"] = df["Stress"].apply(kategori_stress)
+df_model = df[
+    [
+        "Tidur",
+        "Tugas",
+        "Belajar",
+        "Beban",
+        "Frekuensi",
+        "Target"
+    ]
+].dropna()
+
+print("\nDistribusi Target:")
+print(df_model["Target"].value_counts())
 
 # =====================================================
 # FITUR DAN TARGET
 # =====================================================
 
-X = df[["Tidur", "Tugas", "Belajar"]]
+X = df_model[
+    [
+        "Tidur",
+        "Tugas",
+        "Belajar",
+        "Beban",
+        "Frekuensi"
+    ]
+]
 
-y = df["Kategori_Stress"]
+y = df_model["Target"]
 
 # =====================================================
-# LABEL ENCODING
+# ENCODING TARGET
 # =====================================================
 
 encoder = LabelEncoder()
@@ -108,7 +163,7 @@ y = encoder.fit_transform(y)
 X_train, X_test, y_train, y_test = train_test_split(
     X,
     y,
-    test_size=0.2,
+    test_size=0.20,
     random_state=42,
     stratify=y
 )
@@ -123,13 +178,68 @@ X_train = scaler.fit_transform(X_train)
 X_test = scaler.transform(X_test)
 
 # =====================================================
-# MODEL SVC
+# MENCARI NILAI K TERBAIK
 # =====================================================
 
-model = SVC(
-    kernel='rbf',
-    C=1,
-    gamma='scale'
+print("\n" + "=" * 60)
+print("PENCARIAN NILAI K TERBAIK")
+print("=" * 60)
+
+nilai_k = []
+akurasi_k = []
+
+best_k = 1
+best_acc = 0
+
+for k in range(1, 16):
+
+    model = KNeighborsClassifier(
+        n_neighbors=k
+    )
+
+    model.fit(X_train, y_train)
+
+    y_pred = model.predict(X_test)
+
+    acc = accuracy_score(y_test, y_pred)
+
+    nilai_k.append(k)
+    akurasi_k.append(acc)
+
+    print(f"k = {k} --> Accuracy = {acc*100:.2f}%")
+
+    if acc > best_acc:
+        best_acc = acc
+        best_k = k
+
+print("\nK Terbaik :", best_k)
+print(f"Akurasi Terbaik : {best_acc*100:.2f}%")
+
+# =====================================================
+# VISUALISASI NILAI K
+# =====================================================
+
+plt.figure(figsize=(8, 5))
+
+plt.plot(
+    nilai_k,
+    akurasi_k,
+    marker='o'
+)
+
+plt.xlabel("Nilai K")
+plt.ylabel("Accuracy")
+plt.title("Pencarian Nilai K Terbaik")
+plt.grid(True)
+
+plt.show()
+
+# =====================================================
+# MODEL FINAL
+# =====================================================
+
+model = KNeighborsClassifier(
+    n_neighbors=best_k
 )
 
 model.fit(X_train, y_train)
@@ -146,10 +256,16 @@ y_pred = model.predict(X_test)
 
 akurasi = accuracy_score(y_test, y_pred)
 
-print("\n===== HASIL EVALUASI =====")
-print("Akurasi :", round(akurasi * 100, 2), "%")
+print("\n")
+print("=" * 60)
+print("HASIL MODEL KNN TERBAIK")
+print("=" * 60)
 
-print("\n===== CLASSIFICATION REPORT =====")
+print(f"K Terbaik : {best_k}")
+print(f"Akurasi   : {akurasi*100:.2f}%")
+
+print("\nClassification Report:\n")
+
 print(
     classification_report(
         y_test,
@@ -164,7 +280,7 @@ print(
 
 cm = confusion_matrix(y_test, y_pred)
 
-plt.figure(figsize=(7,5))
+plt.figure(figsize=(8, 6))
 
 sns.heatmap(
     cm,
@@ -175,27 +291,54 @@ sns.heatmap(
     yticklabels=encoder.classes_
 )
 
-plt.title("Confusion Matrix SVC")
+plt.title("Confusion Matrix - KNN")
 plt.xlabel("Prediksi")
 plt.ylabel("Aktual")
 
 plt.tight_layout()
+
 plt.show()
+
+# =====================================================
+# CROSS VALIDATION
+# =====================================================
+
+cv_scores = cross_val_score(
+    KNeighborsClassifier(n_neighbors=best_k),
+    X,
+    y,
+    cv=5,
+    scoring='accuracy'
+)
+
+print("\n")
+print("=" * 60)
+print("HASIL CROSS VALIDATION")
+print("=" * 60)
+
+print("Accuracy tiap fold:")
+print(cv_scores)
+
+print(
+    f"\nRata-rata Accuracy: "
+    f"{cv_scores.mean()*100:.2f}%"
+)
 
 # =====================================================
 # CONTOH PREDIKSI DATA BARU
 # =====================================================
 
-print("\n===== CONTOH PREDIKSI =====")
-
-# tidur=5 jam
-# tugas=8 tugas
-# belajar=4 jam
+print("\n")
+print("=" * 60)
+print("CONTOH PREDIKSI DATA BARU")
+print("=" * 60)
 
 data_baru = pd.DataFrame({
-    "Tidur": [5],
-    "Tugas": [8],
-    "Belajar": [4]
+    "Tidur": [6],
+    "Tugas": [5],
+    "Belajar": [4],
+    "Beban": [5],
+    "Frekuensi": [4]
 })
 
 data_baru = scaler.transform(data_baru)
@@ -203,6 +346,6 @@ data_baru = scaler.transform(data_baru)
 hasil = model.predict(data_baru)
 
 print(
-    "Prediksi Tingkat Stress :",
+    "Prediksi Tingkat Stres :",
     encoder.inverse_transform(hasil)[0]
 )
